@@ -1,41 +1,37 @@
-"""State machine model for Claude CI workflow.
+"""State machine model for Chook Unblocker workflow.
 
-States: new → clarifying → planning → implementing → reviewing → merged
-Each issue has one state label at a time.
+States: new -> analyzing -> decided -> resolved
+The chook picks up blocked issues, analyzes blockers, posts decisions, and resolves them.
 """
 
-STATES = [
-    "new",
-    "awaiting-clarification",
-    "awaiting-approval",
-    "awaiting-review",
-]
+STATE_ORDER = ["new", "analyzing", "decided", "resolved"]
 
-# Map labels to display states
 LABEL_TO_STATE = {
-    "awaiting-clarification": "clarifying",
-    "awaiting-approval": "planning",
-    "awaiting-review": "reviewing",
+    "blocked": "analyzing",
+    "analyzing": "analyzing",
+    "decided": "decided",
+    "resolved": "resolved",
+    "approved": "resolved",
+    "skip": "resolved",
+    "duplicate": "resolved",
+    "wontfix": "resolved",
+    "merged": "resolved",
 }
-
-STATE_ORDER = ["new", "clarifying", "planning", "implementing", "reviewing", "merged"]
 
 STATE_COLORS = {
     "new": "cyan",
-    "clarifying": "yellow",
-    "planning": "blue",
-    "implementing": "magenta",
-    "reviewing": "green",
-    "merged": "bold green",
+    "analyzing": "yellow",
+    "decided": "blue",
+    "resolved": "green",
 }
 
 TRANSITIONS = {
-    "new": ["clarifying", "planning"],
-    "clarifying": ["planning", "new"],
-    "planning": ["implementing", "clarifying"],
-    "implementing": ["reviewing"],
-    "reviewing": ["merged", "implementing"],
-    "merged": [],
+    "new": ["analyzing"],
+    "analyzing": ["decided"],
+    "decided": ["resolved"],
+    "resolved": [],
+    "closed": [],
+    "unknown": ["new", "analyzing"],
 }
 
 
@@ -45,12 +41,8 @@ def get_state(labels):
     for label, state in LABEL_TO_STATE.items():
         if label in label_names:
             return state
-    if "awaiting-approval" in label_names:
-        return "planning"
-    if "awaiting-clarification" in label_names:
-        return "clarifying"
-    if "awaiting-review" in label_names:
-        return "reviewing"
+    if "closed" in label_names or "resolved" in label_names:
+        return "resolved"
     return "new"
 
 
@@ -65,7 +57,6 @@ def render_state_machine(current_state):
     for i, state in enumerate(STATE_ORDER):
         is_current = state == current_state
         marker = " >>> " if is_current else "     "
-        color = STATE_COLORS.get(state, "white")
         name = state.upper()
 
         if is_current:
@@ -74,7 +65,6 @@ def render_state_machine(current_state):
             lines.append(f"  {marker}[{name}]")
 
         if i < len(STATE_ORDER) - 1:
-            next_s = STATE_ORDER[i + 1]
             lines.append(f"       |")
 
     return "\n".join(lines)

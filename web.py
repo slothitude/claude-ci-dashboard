@@ -1,4 +1,4 @@
-"""Claude CI Dashboard — Flask web GUI.
+"""Claude CI Dashboard — Chook Unblocker — Flask web GUI.
 
 Run: python web.py [--port 8100] [--debug]
 Opens http://localhost:8100
@@ -126,8 +126,8 @@ def api_comment(number):
 @app.route("/api/issues/<int:number>/approve", methods=["POST"])
 def api_approve(number):
     try:
-        client.comment_on_issue(number, "approved")
-        client.set_label(number, "awaiting-approval")
+        client.comment_on_issue(number, "resolved")
+        client.set_label(number, "resolved")
         issue = client.get_issue(number)
         return jsonify(_enrich_issue(issue))
     except Exception as e:
@@ -213,7 +213,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Claude CI Dashboard</title>
+<title>Claude CI Dashboard — Chook Unblocker</title>
 <style>
   :root {
     --bg: #0f1117;
@@ -274,16 +274,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   /* State column colors */
   .col-new .column-header { background: rgba(6,182,212,0.15); color: var(--cyan); }
   .col-new .column-body { border-color: rgba(6,182,212,0.2); }
-  .col-clarifying .column-header { background: rgba(234,179,8,0.15); color: var(--yellow); }
-  .col-clarifying .column-body { border-color: rgba(234,179,8,0.2); }
-  .col-planning .column-header { background: rgba(59,130,246,0.15); color: var(--blue); }
-  .col-planning .column-body { border-color: rgba(59,130,246,0.2); }
-  .col-implementing .column-header { background: rgba(217,70,239,0.15); color: var(--magenta); }
-  .col-implementing .column-body { border-color: rgba(217,70,239,0.2); }
-  .col-reviewing .column-header { background: rgba(34,197,94,0.15); color: var(--green); }
-  .col-reviewing .column-body { border-color: rgba(34,197,94,0.2); }
-  .col-merged .column-header { background: rgba(22,163,74,0.15); color: var(--green-bold); }
-  .col-merged .column-body { border-color: rgba(22,163,74,0.2); }
+  .col-analyzing .column-header { background: rgba(234,179,8,0.15); color: var(--yellow); }
+  .col-analyzing .column-body { border-color: rgba(234,179,8,0.2); }
+  .col-decided .column-header { background: rgba(59,130,246,0.15); color: var(--blue); }
+  .col-decided .column-body { border-color: rgba(59,130,246,0.2); }
+  .col-resolved .column-header { background: rgba(34,197,94,0.15); color: var(--green); }
+  .col-resolved .column-body { border-color: rgba(34,197,94,0.2); }
 
   /* Cards */
   .card { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; cursor: pointer; transition: all 0.15s; position: relative; }
@@ -532,8 +528,8 @@ function renderRunnerBar(stats) {
 function renderStateMachine(stats, issues) {
   const sm = document.getElementById('state-machine');
   const stateCounts = stats.state_counts || {};
-  const states = ['new', 'clarifying', 'planning', 'implementing', 'reviewing', 'merged'];
-  const colors = { new: '#06b6d4', clarifying: '#eab308', planning: '#3b82f6', implementing: '#d946ef', reviewing: '#22c55e', merged: '#16a34a' };
+  const states = ['new', 'analyzing', 'decided', 'resolved'];
+  const colors = { new: '#06b6d4', analyzing: '#eab308', decided: '#3b82f6', resolved: '#22c55e' };
 
   let html = '<div class="state-flow">';
   states.forEach((s, i) => {
@@ -550,8 +546,8 @@ function renderStateMachine(stats, issues) {
 
 function renderKanban(issues) {
   const kanban = document.getElementById('kanban');
-  const states = ['new', 'clarifying', 'planning', 'implementing', 'reviewing'];
-  const colors = { new: '#06b6d4', clarifying: '#eab308', planning: '#3b82f6', implementing: '#d946ef', reviewing: '#22c55e' };
+  const states = ['new', 'analyzing', 'decided', 'resolved'];
+  const colors = { new: '#06b6d4', analyzing: '#eab308', decided: '#3b82f6', resolved: '#22c55e' };
 
   let html = '';
   states.forEach(state => {
@@ -625,9 +621,8 @@ async function openDetail(number) {
     const nextStates = issue.ci_next_states || [];
     let actHtml = '';
     actHtml += `<button class="btn btn-sm" onclick="openReplyModal(${issue.number})">Reply</button>`;
-    if (!issue.ci_state_label || issue.ci_state_label !== 'awaiting-approval') {
-      actHtml += `<button class="btn btn-sm btn-primary" onclick="approveIssue(${issue.number})">Approve</button>`;
-    }
+    actHtml += `<button class="btn btn-sm btn-primary" onclick="quickReply(${issue.number}, 'unblocked')">Unblocked</button>`;
+    actHtml += `<button class="btn btn-sm" onclick="quickReply(${issue.number}, 'close as resolved')">Close Resolved</button>`;
     nextStates.forEach(s => {
       const label = LABEL_MAP[s] || s;
       actHtml += `<button class="btn btn-sm" onclick="setLabel(${issue.number}, '${label}')">${s}</button>`;
@@ -668,7 +663,7 @@ function closeDetail() {
 async function approveIssue(number) {
   try {
     await api(`/api/issues/${number}/approve`, { method: 'POST' });
-    toast(`Approved #${number}`);
+    toast(`Resolved #${number}`);
     refresh();
     if (selectedIssue && selectedIssue.number === number) openDetail(number);
   } catch (e) {
@@ -751,11 +746,34 @@ async function submitReply() {
   }
 }
 
+// --- Quick replies ---
+async function quickReply(number, text) {
+  try {
+    await api(`/api/issues/${number}/comment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: text }),
+    });
+    toast(`Quick reply on #${number}: ${text}`);
+    if (text === 'close as resolved') {
+      await api(`/api/issues/${number}/label`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'resolved' }),
+      });
+    }
+    refresh();
+    if (selectedIssue && selectedIssue.number === number) openDetail(number);
+  } catch (e) {
+    toast('Error: ' + e.message, 'error');
+  }
+}
+
 // --- Utilities ---
 const LABEL_MAP = {
-  clarifying: 'awaiting-clarification',
-  planning: 'awaiting-approval',
-  reviewing: 'awaiting-review',
+  analyzing: 'analyzing',
+  decided: 'decided',
+  resolved: 'resolved',
 };
 
 function esc(s) {
@@ -831,12 +849,12 @@ def index():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Claude CI Dashboard — Web GUI")
+    parser = argparse.ArgumentParser(description="Claude CI Dashboard — Chook Unblocker — Web GUI")
     parser.add_argument("--port", type=int, default=8100, help="Port (default: 8100)")
     parser.add_argument("--debug", action="store_true", help="Debug mode")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     args = parser.parse_args()
-    print(f"Claude CI Dashboard -> http://localhost:{args.port}")
+    print(f"Claude CI Dashboard — Chook Unblocker -> http://localhost:{args.port}")
     app.run(host=args.host, port=args.port, debug=args.debug)
 
 
